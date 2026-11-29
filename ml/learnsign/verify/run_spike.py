@@ -58,6 +58,30 @@ CALIBRATION_CLIPS: Final[int] = 200
 LOCATION_SHIFT: Final[float] = 0.4
 SEED: Final[int] = 42
 POSE_POINTS_RAW: Final[int] = 33
+# Why: GISLR ships the official class-index order in this file; a checkpoint's logits follow it.
+SIGN_INDEX_MAP_FILE: Final[str] = "sign_to_prediction_index_map.json"
+
+
+def gloss_names_by_index(data_dir: Path) -> list[str]:
+    """Return gloss names ordered by class index, read from the dataset's own map.
+
+    Args:
+        data_dir: GISLR root that holds `sign_to_prediction_index_map.json`.
+
+    Returns:
+        List where position i is the gloss for logit i.
+
+    Raises:
+        FileNotFoundError: the map is missing (guessing an order would mislabel silently).
+        ValueError: indices are not exactly 0..n-1.
+    """
+    map_path = data_dir / SIGN_INDEX_MAP_FILE
+    if not map_path.exists():
+        raise FileNotFoundError(f"{SIGN_INDEX_MAP_FILE} not found in {data_dir}")
+    index_by_gloss: dict[str, int] = json.loads(map_path.read_text(encoding="utf-8"))
+    if sorted(index_by_gloss.values()) != list(range(len(index_by_gloss))):
+        raise ValueError(f"{map_path}: class indices must be exactly 0..n-1")
+    return sorted(index_by_gloss, key=index_by_gloss.__getitem__)
 
 
 def _timestamps(n: int) -> np.ndarray:
@@ -210,7 +234,7 @@ def main() -> None:
     ranges = RangesJudge(references, k=VARIANTS_PER_SIGN)
     candidates: dict[str, Judge] = {"(a) data ranges": ranges, "(b) LLM specs": SpecJudge()}
     if args.checkpoint is not None and args.checkpoint.exists():
-        gloss_names = sorted(train["sign"].unique())
+        gloss_names = gloss_names_by_index(args.data_dir)
         model = ModelJudge(load_quick_baseline_predictor(args.checkpoint, gloss_names))
         candidates["(c) trained model"] = model
         candidates["(d) ranges + model"] = CombinedJudge(ranges, model)
